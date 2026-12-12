@@ -32,6 +32,7 @@ export default function HomeTab({
   onQuickPlay,
   onSuggestGame,
   onLeaveRoom,
+  onExitMiniApp,
   onCopyToast,
   headerRightSlot = null,
 }) {
@@ -305,6 +306,19 @@ export default function HomeTab({
             </p>
           </div>
         </TactileCard>
+
+        {onExitMiniApp && (
+          <TactileButton
+            variant="neutral"
+            size="md"
+            fullWidth
+            onClick={onExitMiniApp}
+            className="text-[#EF4444] dark:text-[#F87171] border-[#FECACA] dark:border-[#7F1D1D] bg-[#FEF2F2] dark:bg-[#2B1215]"
+          >
+            <LogOut className="w-4 h-4" strokeWidth={2.25} />
+            <span>Keluar & Tutup Mini App</span>
+          </TactileButton>
+        )}
       </div>
     </div>
   );

@@ -37,6 +37,7 @@ import { createLogger } from './utils/logger';
 const log = createLogger('App');
 import {
   bindTelegramBackButton,
+  closeTelegramMiniApp,
   getTelegramColorScheme,
   getTelegramStartRoomCode,
   getTelegramUser,
@@ -709,6 +710,18 @@ export default function App() {
     handleLeaveRoom();
   }, [roomState?.mode, roomState?.players?.partner, roomState?.recap?.id, myRole, handleLeaveRoom]);
 
+  const handleExitMiniApp = useCallback(() => {
+    if (roomState) {
+      handleLeaveRoom();
+    }
+    triggerHaptic('light');
+    const closed = closeTelegramMiniApp();
+    if (!closed) {
+      window.close();
+      showToast('Sesi selesai. Silakan tutup tab jika tidak tertutup otomatis.');
+    }
+  }, [roomState, handleLeaveRoom, showToast]);
+
   const handleStartGame = useCallback(async () => {
     if (startBusyRef.current) return;
     const requestedCount = [5, 10, 15, 20].includes(Number(roomState?.questionCount))
@@ -977,6 +990,7 @@ export default function App() {
             onQuickPlay={(gameId) => handleSelectGame(gameId)}
             onSuggestGame={handleSuggestGame}
             onLeaveRoom={handleLeaveRoom}
+            onExitMiniApp={handleExitMiniApp}
             onCopyToast={showToast}
             headerRightSlot={adminHeaderButton}
           />

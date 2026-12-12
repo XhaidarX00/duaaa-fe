@@ -246,3 +246,21 @@ export function openExternalUrl(url, { telegramLink = false } = {}) {
   }
   window.open(url, '_blank', 'noopener,noreferrer');
 }
+
+export function closeTelegramMiniApp() {
+  const tg = getWebApp();
+  if (tg) {
+    try {
+      if (typeof tg.disableClosingConfirmation === 'function') {
+        tg.disableClosingConfirmation();
+      }
+      if (typeof tg.close === 'function') {
+        tg.close();
+        return true;
+      }
+    } catch {
+      // Abaikan
+    }
+  }
+  return false;
+}
