@@ -395,3 +395,21 @@ export function deleteAdminQuestion(questionId) {
     method: 'DELETE',
   });
 }
+
+/**
+ * Ping ringan ke /healthz untuk menjaga server Render Free tetap aktif (idle timeout Render = 15 menit).
+ */
+export async function pingHealthRemote() {
+  if (!isRemoteApiConfigured()) return false;
+  try {
+    const res = await fetch(`${API_BASE}/healthz`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    log.debug('Keep-alive /healthz', { ok: res.ok, status: res.status });
+    return res.ok;
+  } catch (err) {
+    log.warn('Keep-alive /healthz gagal', { message: err?.message });
+    return false;
+  }
+}

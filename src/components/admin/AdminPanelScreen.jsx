@@ -303,6 +303,7 @@ export default function AdminPanelScreen({
     <div className="flex-1 flex flex-col overflow-hidden">
       <TopHeader
         showBack
+        forceShowBack
         onBack={onBack}
         subtitle="TELEGRAM_ADMIN_ID Verified"
         title="Admin Panel"

@@ -6,6 +6,7 @@ export default function TopHeader({
   title,
   subtitle,
   showBack = false,
+  forceShowBack = false,
   onBack,
   isNight,
   onToggleNight,
@@ -13,8 +14,9 @@ export default function TopHeader({
   rightSlot,
 }) {
   const inTelegram = isTelegramMiniApp();
-  // Di Telegram Mini App, navigasi Back menggunakan native BackButton Telegram agar tidak dobel
-  const renderCustomBack = showBack && !inTelegram;
+  // Di Telegram Mini App, navigasi Back default memakai native BackButton Telegram agar tidak dobel,
+  // kecuali forceShowBack=true (mis. halaman Admin agar tombol kembali ke beranda selalu terlihat).
+  const renderCustomBack = showBack && (forceShowBack || !inTelegram);
 
   return (
     <header

@@ -27,6 +27,7 @@ import {
   fetchRecapsRemote,
   getIsAdmin,
   isRemoteApiConfigured,
+  pingHealthRemote,
   saveRecapRemote,
   syncUserRemote,
 } from './services/apiService';
@@ -216,6 +217,35 @@ export default function App() {
     );
     setTelegramClosingConfirmation(isInActiveRoom);
   }, [accountSession.allowed, roomState]);
+
+  // Keep-alive backend Render: Render Free sleep setelah 15 menit tanpa aktivitas,
+  // jadi kita ping /healthz setiap 14 menit 30 detik (870.000 ms).
+  useEffect(() => {
+    if (!isRemoteApiConfigured()) return undefined;
+    const KEEP_ALIVE_MS = (14 * 60 + 30) * 1000;
+    let lastPingAt = Date.now();
+
+    const doPing = () => {
+      lastPingAt = Date.now();
+      pingHealthRemote();
+    };
+
+    const intervalId = window.setInterval(doPing, KEEP_ALIVE_MS);
+    const handleVisibility = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastPingAt >= KEEP_ALIVE_MS
+      ) {
+        doPing();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   // Sinkronisasi akun Telegram dengan Supabase Postgres (100% terisolasi per telegram_id)
   useEffect(() => {
@@ -745,15 +775,10 @@ export default function App() {
       return bindTelegramBackButton(null);
     }
     if (showAdminPanel && isAdmin) {
-      return (
-        <AdminPanelScreen
-          isNight={isNight}
-          onToggleNight={handleToggleNight}
-          onBack={() => setShowAdminPanel(false)}
-          onToast={showToast}
-          onCatalogUpdated={refreshGamesCatalog}
-        />
-      );
+      return bindTelegramBackButton(() => {
+        setShowAdminPanel(false);
+        setActiveTab('home');
+      });
     }
 
     if (historyRecapView) {
@@ -772,7 +797,7 @@ export default function App() {
       return bindTelegramBackButton(() => handleBackFromRecap());
     }
     return bindTelegramBackButton(null);
-  }, [accountSession.allowed, profile, historyRecapView, roomState?.status, handleBackFromLobby, handleExitToLobby, handleBackFromRecap]);
+  }, [accountSession.allowed, profile, showAdminPanel, isAdmin, historyRecapView, roomState?.status, handleBackFromLobby, handleExitToLobby, handleBackFromRecap]);
 
   // Jika dibuka di browser luar Telegram (produksi), tampilkan gerbang "Buka di Telegram"
   if (!accountSession.allowed) {
@@ -843,7 +868,10 @@ export default function App() {
         <AdminPanelScreen
           isNight={isNight}
           onToggleNight={handleToggleNight}
-          onBack={() => setShowAdminPanel(false)}
+          onBack={() => {
+            setShowAdminPanel(false);
+            setActiveTab('home');
+          }}
           onToast={showToast}
           onCatalogUpdated={refreshGamesCatalog}
         />
