@@ -193,6 +193,34 @@ export async function leaveRoomRemote(code) {
   }
 }
 
+export async function requestRoomWsTicketRemote(code, { signal } = {}) {
+  if (!canCallProtectedApi() || !code) {
+    return { ok: false, status: 0, error: 'API backend belum siap.' };
+  }
+  const cleanCode = String(code).trim().toUpperCase();
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/rooms/${encodeURIComponent(cleanCode)}/ws-ticket`, {
+      method: 'POST',
+      headers: buildAuthHeaders(),
+      signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.wsTicket) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data?.error || `Gagal mengambil tiket koneksi room ${cleanCode}.`,
+      };
+    }
+    return { ok: true, status: res.status, data };
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, status: 0, aborted: true, error: '' };
+    }
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server backend.' };
+  }
+}
+
 export async function sendRecapPhotoToTelegram({ blob, recap }) {
   if (!isRemoteApiConfigured() || !blob) {
     return { ok: false, status: 0, code: 'NOT_CONFIGURED', error: 'API backend belum dikonfigurasi.' };

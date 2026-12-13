@@ -24,6 +24,7 @@ import {
   isRemoteApiConfigured,
   joinRoomRemote,
   leaveRoomRemote,
+  requestRoomWsTicketRemote,
 } from './apiService';
 
 const log = createLogger('RoomSync');
@@ -423,13 +424,13 @@ export class RoomSyncService {
     this.pendingQueue = [];
   }
 
-  _openTransport(code, role) {
+  _openTransport(code, role, wsTicket = '') {
     this._closeTransport();
 
     if (this.wsUrl) {
       this.shouldReconnect = true;
       this.reconnectAttempt = 0;
-      this._connectWebSocket(code, role);
+      this._connectWebSocket(code, role, wsTicket);
       return;
     }
 
@@ -439,10 +440,48 @@ export class RoomSyncService {
     }
   }
 
-  _connectWebSocket(code, role) {
+  async _connectWebSocket(code, role, initialTicket = '') {
+    let ticket = initialTicket;
+    let resolvedRole = role;
+
+    if (!ticket && isRemoteApiConfigured()) {
+      const ticketRes = await requestRoomWsTicketRemote(code);
+      if (!this.shouldReconnect || this.roomCode !== code || ticketRes.aborted) {
+        return;
+      }
+      if (!ticketRes.ok) {
+        if (ticketRes.status === 404 || ticketRes.status === 403) {
+          this.shouldReconnect = false;
+          this._emitEvent({
+            type: 'ROOM_NOT_FOUND',
+            message: ticketRes.error || `Room ${code} tidak ditemukan atau sudah berakhir.`,
+          });
+          return;
+        }
+        const delay = Math.min(10000, 1000 * Math.pow(2, this.reconnectAttempt));
+        this.reconnectAttempt += 1;
+        this.reconnectTimer = setTimeout(() => {
+          if (this.shouldReconnect && this.roomCode === code) {
+            this._connectWebSocket(code, this.role);
+          }
+        }, delay);
+        return;
+      }
+      ticket = ticketRes.data.wsTicket;
+      if (ticketRes.data.role && ticketRes.data.role !== this.role) {
+        resolvedRole = ticketRes.data.role;
+        this.role = resolvedRole;
+        this._emitEvent({ type: 'ROLE_CHANGED', role: resolvedRole });
+      }
+    }
+
+    if (!this.shouldReconnect || this.roomCode !== code) return;
+
     const sep = this.wsUrl.includes('?') ? '&' : '?';
-    const endpoint = `${this.wsUrl}${sep}room=${encodeURIComponent(code)}&role=${encodeURIComponent(role)}`;
-    log.info('Menghubungkan WebSocket', { endpoint, code, role });
+    const endpoint = ticket
+      ? `${this.wsUrl}${sep}ticket=${encodeURIComponent(ticket)}`
+      : `${this.wsUrl}${sep}room=${encodeURIComponent(code)}&role=${encodeURIComponent(resolvedRole)}`;
+    log.info('Menghubungkan WebSocket', { code, role: resolvedRole, hasTicket: Boolean(ticket) });
 
     try {
       const socket = new WebSocket(endpoint);
@@ -451,7 +490,7 @@ export class RoomSyncService {
       socket.onopen = () => {
         const wasReconnect = this.reconnectAttempt > 0;
         this.reconnectAttempt = 0;
-        log.info('WebSocket terhubung', { code, role, wasReconnect, queued: this.pendingQueue.length });
+        log.info('WebSocket terhubung', { code, role: this.role, wasReconnect, queued: this.pendingQueue.length });
 
         // Flush pesan tertunda
         while (this.pendingQueue.length > 0 && socket.readyState === WebSocket.OPEN) {
@@ -486,7 +525,7 @@ export class RoomSyncService {
       };
 
       socket.onclose = (evt) => {
-        log.warn('WebSocket tertutup', { code, role, wsCode: evt?.code, reason: evt?.reason });
+        log.warn('WebSocket tertutup', { code, role: this.role, wsCode: evt?.code, reason: evt?.reason });
         if (!this.shouldReconnect || this.roomCode !== code) return;
         const delay = Math.min(10000, 1000 * Math.pow(2, this.reconnectAttempt));
         this.reconnectAttempt += 1;
@@ -495,13 +534,13 @@ export class RoomSyncService {
         }
         this.reconnectTimer = setTimeout(() => {
           if (this.shouldReconnect && this.roomCode === code) {
-            this._connectWebSocket(code, role);
+            this._connectWebSocket(code, this.role);
           }
         }, delay);
       };
 
       socket.onerror = (err) => {
-        log.error('WebSocket error', { code, role, err });
+        log.error('WebSocket error', { code, role: this.role, err });
       };
     } catch (err) {
       log.error('Gagal inisialisasi WebSocket', err);
@@ -555,7 +594,7 @@ export class RoomSyncService {
       this.role = res.data.role || 'host';
       this.state = res.data.state;
       this.skipInitialHostSync = true;
-      this._openTransport(this.roomCode, this.role);
+      this._openTransport(this.roomCode, this.role, res.data.wsTicket || '');
       this._emitState();
       return { code: this.roomCode, role: this.role, state: this.state };
     }
@@ -630,7 +669,7 @@ export class RoomSyncService {
       this.role = res.data.role || 'partner';
       this.state = res.data.state;
       this.skipInitialHostSync = this.role === 'host';
-      this._openTransport(this.roomCode, this.role);
+      this._openTransport(this.roomCode, this.role, res.data.wsTicket || '');
       this._emitState();
       return { ok: true, code: this.roomCode, role: this.role, state: this.state };
     }
@@ -723,9 +762,17 @@ export class RoomSyncService {
           this._emitEvent({ type: 'PEER_ONLINE', role: 'partner' });
         }
       } else if (msg.type === 'PLAYER_LEFT' && this.state) {
+        const nextStatus =
+          this.state.status === 'playing' && this.state.mode === 'sync'
+            ? 'lobby'
+            : this.state.status;
         this.state = {
           ...this.state,
-          presence: { ...this.state.presence, partner: 'away' },
+          status: nextStatus,
+          game: nextStatus === 'lobby' && this.state.status === 'playing' ? null : this.state.game,
+          recap: nextStatus === 'lobby' && this.state.status === 'playing' ? null : this.state.recap,
+          players: { ...this.state.players, partner: null },
+          presence: { ...this.state.presence, partner: 'offline' },
         };
         this._broadcastState();
         this._emitEvent({ type: 'PEER_AWAY', role: 'partner' });
@@ -743,6 +790,27 @@ export class RoomSyncService {
     }
 
     if (this.role === 'partner') {
+      if (msg.type === 'HOST_PROMOTED') {
+        if (this.joinTimeout) {
+          clearTimeout(this.joinTimeout);
+          this.joinTimeout = null;
+        }
+        this.role = 'host';
+        if (msg.state) {
+          this.state = msg.state;
+        }
+        this._emitEvent({
+          type: 'ROLE_CHANGED',
+          role: 'host',
+          previousHostName: msg.previousHostName || 'Host',
+        });
+        this._emitEvent({
+          type: 'TOAST',
+          message: `${msg.previousHostName || 'Host'} keluar dari room — sekarang kamu jadi Host!`,
+        });
+        this._emitState();
+        return;
+      }
       if (msg.type === 'STATE_SYNC') {
         if (this.joinTimeout) {
           clearTimeout(this.joinTimeout);
@@ -763,6 +831,32 @@ export class RoomSyncService {
           this._emitEvent({ type: 'PEER_ONLINE', role: 'host' });
         }
       } else if (msg.type === 'PLAYER_LEFT') {
+        if (!isRemoteApiConfigured() && this.state && msg.role === 'host') {
+          const prevHostName = this.state.players?.host?.name || 'Host';
+          const promotedPlayers = {
+            host: this.state.players?.partner
+              ? { ...this.state.players.partner, ready: true }
+              : { name: 'Host', color: '#3B82F6', ready: true },
+            partner: null,
+          };
+          const nextStatus = this.state.status === 'playing' ? 'lobby' : this.state.status;
+          this.role = 'host';
+          this.state = {
+            ...this.state,
+            status: nextStatus,
+            game: nextStatus === 'lobby' && this.state.status === 'playing' ? null : this.state.game,
+            recap: nextStatus === 'lobby' && this.state.status === 'playing' ? null : this.state.recap,
+            players: promotedPlayers,
+            presence: { host: 'online', partner: 'offline' },
+          };
+          this._emitEvent({ type: 'ROLE_CHANGED', role: 'host', previousHostName: prevHostName });
+          this._emitEvent({
+            type: 'TOAST',
+            message: `${prevHostName} keluar dari room — sekarang kamu jadi Host!`,
+          });
+          this._broadcastState();
+          return;
+        }
         if (this.state) {
           this.state = {
             ...this.state,
@@ -869,13 +963,13 @@ export class RoomSyncService {
 
   leaveRoom() {
     const codeToLeave = this.roomCode;
-    const shouldNotifyLeave = Boolean(isRemoteApiConfigured() && codeToLeave);
+    const remoteEnabled = Boolean(isRemoteApiConfigured() && codeToLeave);
     this.shouldReconnect = false;
-    if (this.state?.mode === 'sync') {
+    if (this.state?.mode === 'sync' && !remoteEnabled) {
       this._post({ type: 'PLAYER_LEFT', role: this.role });
     }
     this.destroy();
-    if (shouldNotifyLeave) {
+    if (remoteEnabled) {
       leaveRoomRemote(codeToLeave);
     }
   }

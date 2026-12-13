@@ -150,6 +150,17 @@ export function renderRecapDataURL(recap, isNight = false) {
   return canvas.toDataURL('image/png');
 }
 
+function canvasToPNGBlobSync(canvas) {
+  const dataUrl = canvas.toDataURL('image/png');
+  const byteString = atob(dataUrl.split(',')[1]);
+  const ab = new ArrayBuffer(byteString.length);
+  const ia = new Uint8Array(ab);
+  for (let i = 0; i < byteString.length; i += 1) {
+    ia[i] = byteString.charCodeAt(i);
+  }
+  return new Blob([ab], { type: 'image/png' });
+}
+
 export function renderRecapCanvasBlob(recap, isNight = false) {
   const canvas = renderRecapCanvas(recap, isNight);
   return new Promise((resolve, reject) => {
@@ -160,14 +171,7 @@ export function renderRecapCanvasBlob(recap, isNight = false) {
           return;
         }
         try {
-          const dataUrl = canvas.toDataURL('image/png');
-          const byteString = atob(dataUrl.split(',')[1]);
-          const ab = new ArrayBuffer(byteString.length);
-          const ia = new Uint8Array(ab);
-          for (let i = 0; i < byteString.length; i += 1) {
-            ia[i] = byteString.charCodeAt(i);
-          }
-          resolve(new Blob([ab], { type: 'image/png' }));
+          resolve(canvasToPNGBlobSync(canvas));
         } catch (err) {
           reject(err);
         }
@@ -175,14 +179,7 @@ export function renderRecapCanvasBlob(recap, isNight = false) {
       return;
     }
     try {
-      const dataUrl = canvas.toDataURL('image/png');
-      const byteString = atob(dataUrl.split(',')[1]);
-      const ab = new ArrayBuffer(byteString.length);
-      const ia = new Uint8Array(ab);
-      for (let i = 0; i < byteString.length; i += 1) {
-        ia[i] = byteString.charCodeAt(i);
-      }
-      resolve(new Blob([ab], { type: 'image/png' }));
+      resolve(canvasToPNGBlobSync(canvas));
     } catch (err) {
       reject(err);
     }
@@ -190,7 +187,8 @@ export function renderRecapCanvasBlob(recap, isNight = false) {
 }
 
 export async function downloadRecapCanvasPNG(recap, isNight = false) {
-  const blob = await renderRecapCanvasBlob(recap, isNight);
+  const canvas = renderRecapCanvas(recap, isNight);
+  const blob = canvasToPNGBlobSync(canvas);
   const safeName = (recap?.gameId || 'duaan').replace(/[^a-z0-9-]/gi, '') || 'duaan';
   const filename = `duaan-recap-${safeName}-${Date.now()}.png`;
 
@@ -220,6 +218,6 @@ export async function downloadRecapCanvasPNG(recap, isNight = false) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
   return { ok: true, method: 'download' };
 }

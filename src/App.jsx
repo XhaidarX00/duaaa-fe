@@ -11,6 +11,7 @@ import {
   loadNightMode,
   loadProfile,
   loadStreak,
+  mergeRecapHistory,
   recordSessionComplete,
   saveActiveRoomSession,
   saveHistory,
@@ -56,6 +57,7 @@ import OnboardingScreen from './components/onboarding/OnboardingScreen';
 import HomeTab from './components/tabs/HomeTab';
 import GamesTab from './components/tabs/GamesTab';
 import HistoryTab from './components/tabs/HistoryTab';
+import CurhatTab from './features/curhat/CurhatTab';
 import LobbyScreen from './components/room/LobbyScreen';
 import ActiveGameShell from './components/room/ActiveGameShell';
 import DateRecapScreen from './components/room/DateRecapScreen';
@@ -113,6 +115,7 @@ export default function App() {
     accountSession.allowed ? loadHistory() : []
   );
   const [activeTab, setActiveTab] = useState('home');
+  const [curhatCallFocused, setCurhatCallFocused] = useState(false);
 
   const [roomState, setRoomState] = useState(null);
   const [myRole, setMyRole] = useState('host');
@@ -210,14 +213,25 @@ export default function App() {
     syncTelegramChromeColors(isNight);
   }, [accountSession.allowed, isNight]);
 
-  // Aktifkan konfirmasi tutup hanya saat sedang berada di dalam Room / Game aktif
+  // Aktifkan konfirmasi tutup hanya saat sedang berada di dalam Room / Game aktif atau Call Curhat
   useEffect(() => {
     if (!accountSession.allowed) return;
     const isInActiveRoom = Boolean(
-      roomState && (roomState.status === 'lobby' || roomState.status === 'playing')
+      curhatCallFocused ||
+      (roomState && (roomState.status === 'lobby' || roomState.status === 'playing'))
     );
     setTelegramClosingConfirmation(isInActiveRoom);
-  }, [accountSession.allowed, roomState]);
+  }, [accountSession.allowed, roomState, curhatCallFocused]);
+
+  const handleCurhatCallFocusChange = useCallback((focused) => {
+    setCurhatCallFocused(Boolean(focused));
+    if (focused) {
+      const st = voiceRef.current?.getState()?.status;
+      if (st === 'connected' || st === 'connecting' || st === 'incoming') {
+        voiceRef.current?.endCall({ notifyPeer: true });
+      }
+    }
+  }, []);
 
   // Keep-alive backend Render: Render Free sleep setelah 15 menit tanpa aktivitas,
   // jadi kita ping /healthz setiap 14 menit 30 detik (870.000 ms).
@@ -351,6 +365,16 @@ export default function App() {
       if (evt.type === 'GAME_SUGGESTION') {
         triggerHaptic('light');
       }
+      if (evt.type === 'ROLE_CHANGED' && evt.role) {
+        setMyRole(evt.role);
+        if (service.roomCode) {
+          saveActiveRoomSession({ roomCode: service.roomCode, role: evt.role });
+        }
+        if (evt.role === 'host') {
+          voice.resetForNewRoom();
+          triggerHaptic('success');
+        }
+      }
       if (evt.type === 'ROOM_NOT_FOUND') {
         log.warn('Event ROOM_NOT_FOUND', evt.message);
         clearActiveRoomSession();
@@ -408,7 +432,7 @@ export default function App() {
   }, [myRole]);
 
   useEffect(() => {
-    if (!roomState || roomState.mode !== 'sync') {
+    if (!roomState || roomState.mode !== 'sync' || !roomState.players?.partner) {
       const st = voiceRef.current?.getState()?.status;
       if (st && st !== 'idle') {
         voiceRef.current.resetForNewRoom();
@@ -422,12 +446,9 @@ export default function App() {
     let active = true;
     fetchRecapsRemote().then((remoteItems) => {
       if (!active || remoteItems === null) return;
-      const normalized = remoteItems.map((item) => ({
-        ...item,
-        savedAt: item.playedAt ? Date.parse(item.playedAt) : Date.now(),
-      }));
-      saveHistory(normalized);
-      setHistory(normalized);
+      const merged = mergeRecapHistory(remoteItems, loadHistory());
+      saveHistory(merged);
+      setHistory(merged);
     });
     return () => {
       active = false;
@@ -637,6 +658,27 @@ export default function App() {
       }
     }
   }, [roomState]);
+
+  const handleCurhatSessionComplete = useCallback((curhatRecap) => {
+    if (!curhatRecap?.id || savedRecapIdsRef.current.has(curhatRecap.id)) return;
+    savedRecapIdsRef.current.add(curhatRecap.id);
+
+    const result = recordSessionComplete(curhatRecap);
+    setStreak(result.streak);
+    setHistory(result.history);
+
+    saveRecapRemote(result.recap, { playedDate: getTodayISO() }).then((resp) => {
+      if (resp?.user) {
+        const serverStreak = {
+          count: resp.user.streakCount || result.streak.count,
+          lastPlayedDate: resp.user.lastPlayedDate || result.streak.lastPlayedDate,
+          totalScore: resp.user.totalScore ?? result.streak.totalScore,
+        };
+        saveStreak(serverStreak);
+        setStreak(serverStreak);
+      }
+    });
+  }, []);
 
   const handleToggleNight = () => {
     setIsNight((prev) => {
@@ -898,6 +940,7 @@ export default function App() {
           isNight={isNight}
           onToggleNight={handleToggleNight}
           canPlayAgain={false}
+          fromHistory
           onGoHome={() => {
             setHistoryRecapView(null);
             setActiveTab('history');
@@ -1020,7 +1063,21 @@ export default function App() {
             headerRightSlot={adminHeaderButton}
           />
         )}
-        <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+        {activeTab === 'curhat' && (
+          <CurhatTab
+            profile={profile}
+            isNight={isNight}
+            onToggleNight={handleToggleNight}
+            onToast={showToast}
+            onGoToGames={() => setActiveTab('games')}
+            onCallFocusChange={handleCurhatCallFocusChange}
+            onSessionComplete={handleCurhatSessionComplete}
+            headerRightSlot={adminHeaderButton}
+          />
+        )}
+        {!curhatCallFocused && (
+          <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+        )}
       </>
     );
   };
@@ -1033,7 +1090,7 @@ export default function App() {
         toastKey={toastKey}
         floatingReactions={floatingReactions}
       />
-      {voiceDockElement}
+      {!curhatCallFocused && voiceDockElement}
       {renderContent()}
     </MobileFrame>
   );

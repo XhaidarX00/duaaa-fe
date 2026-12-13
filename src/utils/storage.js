@@ -199,6 +199,46 @@ export function loadHistory() {
   }
 }
 
+function baseRecapId(id) {
+  const s = String(id || '');
+  const idx = s.search(/:(tg|guest):/);
+  return idx >= 0 ? s.slice(0, idx) : s;
+}
+
+export function mergeRecapHistory(remoteItems, localItems = loadHistory()) {
+  const localByBase = new Map();
+  for (const item of Array.isArray(localItems) ? localItems : []) {
+    if (!item?.id) continue;
+    localByBase.set(baseRecapId(item.id), item);
+  }
+
+  const seenBase = new Set();
+  const merged = [];
+
+  for (const item of Array.isArray(remoteItems) ? remoteItems : []) {
+    if (!item?.id) continue;
+    const base = baseRecapId(item.id);
+    seenBase.add(base);
+    const localMatch = localByBase.get(base);
+    merged.push({
+      ...item,
+      streakAtTime: item.streakAtTime || localMatch?.streakAtTime,
+      savedAt: item.playedAt ? Date.parse(item.playedAt) : localMatch?.savedAt || Date.now(),
+    });
+  }
+
+  for (const item of Array.isArray(localItems) ? localItems : []) {
+    if (!item?.id) continue;
+    const base = baseRecapId(item.id);
+    if (seenBase.has(base)) continue;
+    seenBase.add(base);
+    merged.push(item);
+  }
+
+  merged.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  return merged.slice(0, 30);
+}
+
 export function cleanupStaleRoomSnapshots() {
   try {
     const now = Date.now();

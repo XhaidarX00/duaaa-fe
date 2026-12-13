@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Download, ExternalLink, Flame, Heart, Home, RotateCcw, Send, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, ExternalLink, Flame, Headphones, Heart, Home, RotateCcw, Send, X } from 'lucide-react';
 import {
   downloadRecapCanvasPNG,
   renderRecapCanvasBlob,
@@ -25,19 +25,29 @@ export default function DateRecapScreen({
   onPlayAgain,
   onGoHome,
   canPlayAgain = true,
+  fromHistory = false,
   onToast,
   voiceDock = null,
 }) {
+  const isCurhat = recap?.gameId === 'curhat-ai';
   const inTelegram = isTelegramMiniApp() && isRemoteApiConfigured();
   const [saveStatus, setSaveStatus] = useState(() =>
-    hasRecapImageSaved(recap?.id) ? 'sent' : 'idle'
+    !fromHistory && hasRecapImageSaved(recap?.id) ? 'sent' : 'idle'
   );
   const [previewModal, setPreviewModal] = useState(null);
 
   useEffect(() => {
-    setSaveStatus(hasRecapImageSaved(recap?.id) ? 'sent' : 'idle');
+    setSaveStatus(!fromHistory && hasRecapImageSaved(recap?.id) ? 'sent' : 'idle');
     setPreviewModal(null);
-  }, [recap?.id]);
+  }, [recap?.id, fromHistory]);
+
+  useEffect(() => {
+    if (!fromHistory || saveStatus !== 'sent') return undefined;
+    const timer = window.setTimeout(() => {
+      setSaveStatus('idle');
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [fromHistory, saveStatus]);
 
   const handleDownload = async () => {
     if (saveStatus !== 'idle') return;
@@ -112,11 +122,30 @@ export default function DateRecapScreen({
       ? 'Kirim Poster ke Chat Telegram'
       : 'Simpan Gambar (PNG 9:16)';
 
+  const posterButton = (
+    <TactileButton
+      variant={saveStatus === 'sent' ? 'neutral' : 'primary'}
+      size="lg"
+      fullWidth
+      disabled={saveStatus !== 'idle'}
+      onClick={handleDownload}
+    >
+      {saveStatus === 'sent' ? (
+        <Check className="w-5 h-5" strokeWidth={2.5} />
+      ) : inTelegram ? (
+        <Send className="w-5 h-5" strokeWidth={2.25} />
+      ) : (
+        <Download className="w-5 h-5" strokeWidth={2.25} />
+      )}
+      <span>{buttonLabel}</span>
+    </TactileButton>
+  );
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
       <TopHeader
-        subtitle="Sesi Selesai"
-        title="Date Recap"
+        subtitle={fromHistory ? 'Riwayat Kencan' : 'Sesi Selesai'}
+        title={isCurhat ? 'Ringkasan Curhat' : 'Date Recap'}
         isNight={isNight}
         onToggleNight={onToggleNight}
       />
@@ -142,7 +171,11 @@ export default function DateRecapScreen({
             </div>
             <p className="font-display font-bold text-xl text-[#1F2937] dark:text-[#F4F4F5] pt-1.5 flex items-center justify-center gap-1.5 truncate">
               <span className="truncate">{recap.hostName}</span>
-              <Heart className="w-4 h-4 text-[#EF4444] fill-[#EF4444] shrink-0" />
+              {isCurhat ? (
+                <Headphones className="w-4 h-4 text-[#3B82F6] shrink-0" />
+              ) : (
+                <Heart className="w-4 h-4 text-[#EF4444] fill-[#EF4444] shrink-0" />
+              )}
               <span className="truncate">{recap.partnerName}</span>
             </p>
           </div>
@@ -171,53 +204,68 @@ export default function DateRecapScreen({
           </div>
 
           {/* Footer Badge */}
-          <div className="flex flex-col items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#FACC15] text-[#1F2937] font-display font-bold text-xs">
-              <Flame className="w-3.5 h-3.5 text-[#EF4444] fill-[#EF4444]" />
-              <span>Streak Berdua: {recap.streakAtTime || 1} Hari</span>
+          {isCurhat ? (
+            <div className="flex flex-col items-center gap-1.5">
+              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#DBEAFE] dark:bg-[#1E3A8A]/60 text-[#1D4ED8] dark:text-[#BFDBFE] font-display font-bold text-xs">
+                <Headphones className="w-3.5 h-3.5" />
+                <span>Sesi Solo Privat</span>
+              </div>
+              <p className="font-mono text-[10px] font-bold text-[#9CA3AF]">
+                RUANG CURHAT AI
+              </p>
             </div>
-            <p className="font-mono text-[10px] font-bold text-[#9CA3AF]">
-              ROOM {recap.roomCode}
-            </p>
-          </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#FACC15] text-[#1F2937] font-display font-bold text-xs">
+                <Flame className="w-3.5 h-3.5 text-[#EF4444] fill-[#EF4444]" />
+                <span>Streak Berdua: {recap.streakAtTime || 1} Hari</span>
+              </div>
+              <p className="font-mono text-[10px] font-bold text-[#9CA3AF]">
+                ROOM {recap.roomCode}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Sticky Thumb-Zone Actions */}
         <div className="space-y-3 pt-2 pb-2">
-          <TactileButton
-            variant={saveStatus === 'sent' ? 'neutral' : 'primary'}
-            size="lg"
-            fullWidth
-            disabled={saveStatus !== 'idle'}
-            onClick={handleDownload}
-          >
-            {saveStatus === 'sent' ? (
-              <Check className="w-5 h-5" strokeWidth={2.5} />
-            ) : inTelegram ? (
-              <Send className="w-5 h-5" strokeWidth={2.25} />
-            ) : (
-              <Download className="w-5 h-5" strokeWidth={2.25} />
-            )}
-            <span>{buttonLabel}</span>
-          </TactileButton>
+          {fromHistory ? (
+            <>
+              {!isCurhat && posterButton}
 
-          <div className="grid grid-cols-2 gap-3">
-            {canPlayAgain && (
-              <TactileButton variant="secondary" size="md" onClick={onPlayAgain}>
-                <RotateCcw className="w-4 h-4" strokeWidth={2.25} />
-                <span>Main Lagi</span>
+              <TactileButton
+                variant="neutral"
+                size="lg"
+                fullWidth
+                onClick={onGoHome}
+              >
+                <ArrowLeft className="w-5 h-5" strokeWidth={2.25} />
+                <span>Kembali</span>
               </TactileButton>
-            )}
-            <TactileButton
-              variant="neutral"
-              size="md"
-              className={canPlayAgain ? '' : 'col-span-2'}
-              onClick={onGoHome}
-            >
-              <Home className="w-4 h-4" strokeWidth={2.25} />
-              <span>Beranda</span>
-            </TactileButton>
-          </div>
+            </>
+          ) : (
+            <>
+              {posterButton}
+
+              <div className="grid grid-cols-2 gap-3">
+                {canPlayAgain && (
+                  <TactileButton variant="secondary" size="md" onClick={onPlayAgain}>
+                    <RotateCcw className="w-4 h-4" strokeWidth={2.25} />
+                    <span>Main Lagi</span>
+                  </TactileButton>
+                )}
+                <TactileButton
+                  variant="neutral"
+                  size="md"
+                  className={canPlayAgain ? '' : 'col-span-2'}
+                  onClick={onGoHome}
+                >
+                  <Home className="w-4 h-4" strokeWidth={2.25} />
+                  <span>Beranda</span>
+                </TactileButton>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
